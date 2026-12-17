@@ -1,0 +1,317 @@
+openapi: 3.0.3
+info:
+  title: ClaimDesk API
+  version: 1.2.0
+  description: |
+    Insurance claims API. Business rules:
+    - payout estimate = amount - deductible, floored at 0 and capped at the policy coverage limit
+    - health claims up to 5,000 have the deductible waived
+    - claims above 50,000 go to manual review (status under_review)
+    - claims must be filed within 365 days of the incident; incidents cannot be in the future
+    The server clock is fixed with CLAIMDESK_TODAY=2026-06-30 in test environments.
+servers:
+  - url: http://localhost:8001
+tags:
+  - name: policies
+  - name: claims
+  - name: testing
+    description: Test-support operations, enabled only when CLAIMDESK_TEST_MODE=1.
+
+components:
+  securitySchemes:
+    ApiKeyAuth:
+      type: apiKey
+      in: header
+      name: X-API-Key
+  schemas:
+    Policy:
+      type: object
+      required: [policy_number, holder, status, coverage_limit, deductible]
+      properties:
+        policy_number: {type: string, pattern: '^POL-\d{4}$'}
+        holder: {type: string}
+        status: {type: string, enum: [active, lapsed]}
+        coverage_limit: {type: number, minimum: 0}
+        deductible: {type: number, minimum: 0}
+    ClaimInput:
+      type: object
+      required: [policy_number, amount, incident_date, category, description]
+      properties:
+        policy_number: {type: string, pattern: '^POL-\d{4}$'}
+        amount: {type: number, minimum: 1, maximum: 1000000}
+        incident_date: {type: string, format: date}
+        category: {type: string, enum: [auto, home, health]}
+        description: {type: string, minLength: 10, maxLength: 500}
+    Claim:
+      type: object
+      required: [id, policy_number, amount, incident_date, category, description, status, payout_estimate, created_at]
+      properties:
+        id: {type: string, readOnly: true, pattern: '^CLM-\d{4}$'}
+        policy_number: {type: string}
+        amount: {type: number}
+        incident_date: {type: string, format: date}
+        category: {type: string, enum: [auto, home, health]}
+        description: {type: string}
+        status: {type: string, enum: [submitted, under_review, approved, withdrawn]}
+        payout_estimate: {type: number, minimum: 0}
+        created_at: {type: string, readOnly: true}
+    ClaimList:
+      type: object
+      required: [items, total]
+      properties:
+        items: {type: array, items: {$ref: '#/components/schemas/Claim'}}
+        total: {type: integer, minimum: 0}
+    Error:
+      type: object
+      required: [detail]
+      properties:
+        detail: {}
+        code: {type: string}
+
+paths:
+  /health:
+    get:
+      operationId: health
+      responses:
+        '200':
+          description: Service is up
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status]
+                properties:
+                  status: {type: string, enum: [ok]}
+
+  /api/policies/{policy_number}:
+    get:
+      operationId: getPolicy
+      tags: [policies]
+      parameters:
+        - name: policy_number
+          in: path
+          required: true
+          schema: {type: string}
+          examples:
+            activePolicy: {value: POL-1001}
+            lapsedPolicyLookup: {value: POL-2001}
+            unknownPolicy: {value: POL-9999}
+      responses:
+        '200':
+          description: The policy
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Policy'}
+              examples:
+                activePolicy:
+                  value: {policy_number: POL-1001, holder: Asha Rao, status: active, coverage_limit: 100000, deductible: 500}
+                lapsedPolicyLookup:
+                  value: {policy_number: POL-2001, holder: Neha Iyer, status: lapsed, coverage_limit: 50000, deductible: 750}
+        '404':
+          description: No such policy
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+              examples:
+                unknownPolicy:
+                  value: {detail: Policy POL-9999 not found, code: POLICY_NOT_FOUND}
+
+  /api/claims:
+    post:
+      operationId: createClaim
+      tags: [claims]
+      security: [{ApiKeyAuth: []}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/ClaimInput'}
+            examples:
+              smallClaim:
+                value: {policy_number: POL-1001, amount: 2500, incident_date: '2026-06-01', category: auto, description: Rear bumper damaged in a parking lot}
+              largeClaim:
+                value: {policy_number: POL-1001, amount: 75000, incident_date: '2026-05-20', category: home, description: Kitchen fire damaged cabinets and appliances}
+              cappedClaim:
+                value: {policy_number: POL-1002, amount: 30000, incident_date: '2026-06-10', category: auto, description: Car totalled after a highway collision}
+              healthSmallClaim:
+                value: {policy_number: POL-1002, amount: 3000, incident_date: '2026-06-15', category: health, description: Outpatient treatment for a fractured wrist}
+              lapsedPolicy:
+                value: {policy_number: POL-2001, amount: 1200, incident_date: '2026-06-01', category: auto, description: Side mirror broken by a passing truck}
+              unknownPolicy:
+                value: {policy_number: POL-9999, amount: 1200, incident_date: '2026-06-01', category: auto, description: Side mirror broken by a passing truck}
+              lateClaim:
+                value: {policy_number: POL-1001, amount: 4000, incident_date: '2025-05-01', category: home, description: Water leak damaged the bedroom ceiling}
+              futureIncident:
+                value: {policy_number: POL-1001, amount: 4000, incident_date: '2026-07-05', category: home, description: Water leak damaged the bedroom ceiling}
+      responses:
+        '201':
+          description: Claim created
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Claim'}
+              examples:
+                smallClaim:
+                  value: {id: CLM-0001, policy_number: POL-1001, amount: 2500, incident_date: '2026-06-01', category: auto, description: Rear bumper damaged in a parking lot, status: submitted, payout_estimate: 2000, created_at: '2026-06-30T10:00:00+00:00'}
+                largeClaim:
+                  value: {id: CLM-0001, policy_number: POL-1001, amount: 75000, incident_date: '2026-05-20', category: home, description: Kitchen fire damaged cabinets and appliances, status: under_review, payout_estimate: 74500, created_at: '2026-06-30T10:00:00+00:00'}
+                cappedClaim:
+                  value: {id: CLM-0001, policy_number: POL-1002, amount: 30000, incident_date: '2026-06-10', category: auto, description: Car totalled after a highway collision, status: submitted, payout_estimate: 20000, created_at: '2026-06-30T10:00:00+00:00'}
+                healthSmallClaim:
+                  value: {id: CLM-0001, policy_number: POL-1002, amount: 3000, incident_date: '2026-06-15', category: health, description: Outpatient treatment for a fractured wrist, status: submitted, payout_estimate: 3000, created_at: '2026-06-30T10:00:00+00:00'}
+          links:
+            GetClaim:
+              operationId: getClaim
+              parameters: {claim_id: '$response.body#/id'}
+              x-expect-default: 200
+            WithdrawClaim:
+              operationId: withdrawClaim
+              parameters: {claim_id: '$response.body#/id'}
+              x-expect: {smallClaim: 204, largeClaim: 409, cappedClaim: 204, healthSmallClaim: 204}
+            ApproveClaim:
+              operationId: approveClaim
+              parameters: {claim_id: '$response.body#/id'}
+              x-expect: {smallClaim: 409, largeClaim: 200}
+        '401':
+          description: Missing or invalid API key
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+        '404':
+          description: Policy not found
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+              examples:
+                unknownPolicy:
+                  value: {detail: Policy POL-9999 not found, code: POLICY_NOT_FOUND}
+        '409':
+          description: Policy is not active
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+              examples:
+                lapsedPolicy:
+                  value: {detail: Policy is not active, code: POLICY_LAPSED}
+        '422':
+          description: Validation failed or the claim breaks a date rule
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+              examples:
+                lateClaim:
+                  value: {detail: Claims must be filed within 365 days of the incident, code: LATE_CLAIM}
+                futureIncident:
+                  value: {detail: Incident date cannot be in the future, code: FUTURE_INCIDENT}
+    get:
+      operationId: listClaims
+      tags: [claims]
+      parameters:
+        - name: status
+          in: query
+          required: false
+          schema: {type: string, enum: [submitted, under_review, approved, withdrawn]}
+        - name: policy_number
+          in: query
+          required: false
+          schema: {type: string}
+      responses:
+        '200':
+          description: Matching claims
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ClaimList'}
+
+  /api/claims/{claim_id}:
+    parameters:
+      - name: claim_id
+        in: path
+        required: true
+        schema: {type: string}
+        examples:
+          missingClaim: {value: CLM-9999}
+    get:
+      operationId: getClaim
+      tags: [claims]
+      responses:
+        '200':
+          description: The claim
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Claim'}
+        '404':
+          description: No such claim
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+              examples:
+                missingClaim:
+                  value: {detail: Claim CLM-9999 not found, code: CLAIM_NOT_FOUND}
+    delete:
+      operationId: withdrawClaim
+      tags: [claims]
+      security: [{ApiKeyAuth: []}]
+      responses:
+        '204': {description: Claim withdrawn}
+        '401':
+          description: Missing or invalid API key
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+        '404':
+          description: No such claim
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+              examples:
+                missingClaim:
+                  value: {detail: Claim CLM-9999 not found, code: CLAIM_NOT_FOUND}
+        '409':
+          description: Only submitted claims can be withdrawn
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+
+  /api/claims/{claim_id}/approve:
+    parameters:
+      - name: claim_id
+        in: path
+        required: true
+        schema: {type: string}
+        examples:
+          missingClaim: {value: CLM-9999}
+    post:
+      operationId: approveClaim
+      tags: [claims]
+      security: [{ApiKeyAuth: []}]
+      responses:
+        '200':
+          description: Claim approved
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Claim'}
+        '401':
+          description: Missing or invalid API key
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+        '404':
+          description: No such claim
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+              examples:
+                missingClaim:
+                  value: {detail: Claim CLM-9999 not found, code: CLAIM_NOT_FOUND}
+        '409':
+          description: Only claims under review can be approved
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+
+  /api/test/reset:
+    post:
+      operationId: resetData
+      tags: [testing]
+      x-regenerix-reset: true
+      responses:
+        '204': {description: Data reset to seed state}

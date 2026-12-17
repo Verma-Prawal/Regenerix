@@ -1,0 +1,35 @@
+# How Regenerix finds, starts and measures the system under test.
+name: ClaimDesk
+spec: openapi.yaml
+stories: stories
+
+app:
+  pythonpath: .                       # added to PYTHONPATH so the app package imports
+  inprocess: claimdesk.app:create_app # factory for fast in-process API tests (and mutation testing)
+  serve:                              # how to start a real server for UI tests: python -m <module> <args>
+    module: uvicorn
+    args: ["claimdesk.app:app", "--host", "127.0.0.1", "--port", "{port}"]
+  health: /health
+  env:
+    CLAIMDESK_TEST_MODE: "1"
+    CLAIMDESK_TODAY: "2026-06-30"
+  ui_version_env: CLAIMDESK_UI_VERSION
+  api_key: demo-key
+
+handwritten:
+  dir: tests_handwritten
+  env:                                # {base_url} is filled in when a server is running
+    CLAIMDESK_INPROCESS: "1"
+    BASE_URL: "{base_url}"
+
+coverage:
+  source: claimdesk
+
+mutation:
+  package: claimdesk                  # copied into a temp dir per mutant
+  exclude_functions: [reset, index, static]   # test-support and static routes
+  targets:
+    - file: claimdesk/domain.py
+      operators: [compare, arith, number, boolop, not, string]
+    - file: claimdesk/app.py
+      operators: [constraint]
