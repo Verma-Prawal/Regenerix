@@ -1,0 +1,63 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>ClaimDesk</title>
+  <link rel="stylesheet" href="/static/style.css">
+  <!-- v2 redesign: new ids, test ids removed or renamed, button text changed, layout reordered,
+       and the status filter removed. Used to demonstrate self-healing locators. -->
+  <script>
+    window.CD_IDS = {
+      lookupInput: "policy-search", lookupButton: "search-policy", policyDetails: "policy-summary",
+      claimForm: "fc-form", claimPolicy: "fc-policy", claimAmount: "fc-amount", claimDate: "fc-date",
+      claimCategory: "fc-category", claimDescription: "fc-notes", claimResult: "claim-feedback",
+      statusFilter: "status-filter-removed", claimsTable: "claims-grid", claimsCount: "claims-total",
+      withdrawClass: "row-action", withdrawText: "Withdraw claim"
+    };
+  </script>
+  <script src="/static/app.js" defer></script>
+</head>
+<body class="layout-b">
+  <header><h1>ClaimDesk</h1></header>
+  <main>
+    <section aria-label="File a claim">
+      <h2>New claim</h2>
+      <form id="fc-form" novalidate>
+        <label for="fc-policy">Claim policy number</label>
+        <input id="fc-policy" name="policy_number" class="field">
+        <label for="fc-amount">Claim amount (₹)</label>
+        <input id="fc-amount" name="amount" type="number" min="1" class="field">
+        <label for="fc-date">Incident date</label>
+        <input id="fc-date" name="incident_date" type="date" class="field">
+        <label for="fc-category">Category</label>
+        <select id="fc-category" name="category" class="field">
+          <option value="auto">Auto</option>
+          <option value="home">Home</option>
+          <option value="health">Health</option>
+        </select>
+        <label for="fc-notes">Description</label>
+        <textarea id="fc-notes" name="description" class="field"></textarea>
+        <button id="btn-file-claim" data-testid="file-claim" class="cta" type="submit">Submit Claim</button>
+      </form>
+      <div id="claim-feedback" role="status" aria-label="Claim result"></div>
+    </section>
+
+    <section aria-label="Policy lookup">
+      <h2>Policy search</h2>
+      <label for="policy-search">Policy number</label>
+      <input id="policy-search" class="field" placeholder="e.g. POL-1001">
+      <button id="search-policy" class="secondary" type="button">Search</button>
+      <div id="policy-summary" role="status" aria-label="Policy details"></div>
+    </section>
+
+    <section class="wide" aria-label="Claims">
+      <h2>Your claims</h2>
+      <p id="claims-total"></p>
+      <table id="claims-grid" aria-label="Claims table">
+        <thead><tr><th>Claim</th><th>Policy</th><th>Amount</th><th>Status</th><th>Payout</th><th></th></tr></thead>
+        <tbody></tbody>
+      </table>
+    </section>
+  </main>
+</body>
+</html>

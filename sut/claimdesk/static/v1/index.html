@@ -1,0 +1,69 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>ClaimDesk</title>
+  <link rel="stylesheet" href="/static/style.css">
+  <script>
+    window.CD_IDS = {
+      lookupInput: "lookup-policy", lookupButton: "lookup-btn", policyDetails: "policy-details",
+      claimForm: "claim-form", claimPolicy: "claim-policy", claimAmount: "claim-amount", claimDate: "claim-date",
+      claimCategory: "claim-category", claimDescription: "claim-description", claimResult: "claim-result",
+      statusFilter: "status-filter", claimsTable: "claims-table", claimsCount: "claims-count",
+      withdrawClass: "withdraw-btn", withdrawText: "Withdraw"
+    };
+  </script>
+  <script src="/static/app.js" defer></script>
+</head>
+<body>
+  <header><h1>ClaimDesk</h1></header>
+  <main>
+    <section aria-label="Policy lookup">
+      <h2>Look up a policy</h2>
+      <label for="lookup-policy">Policy number</label>
+      <input id="lookup-policy" data-testid="lookup-policy-input" placeholder="POL-1001">
+      <button id="lookup-btn" data-testid="lookup-button" type="button">Look up</button>
+      <div id="policy-details" role="status" aria-label="Policy details"></div>
+    </section>
+
+    <section aria-label="File a claim">
+      <h2>File a claim</h2>
+      <form id="claim-form" novalidate>
+        <label for="claim-policy">Claim policy number</label>
+        <input id="claim-policy" name="policy_number" placeholder="POL-1001">
+        <label for="claim-amount">Amount</label>
+        <input id="claim-amount" name="amount" type="number" min="1">
+        <label for="claim-date">Incident date</label>
+        <input id="claim-date" name="incident_date" type="date">
+        <label for="claim-category">Category</label>
+        <select id="claim-category" name="category">
+          <option value="auto">Auto</option>
+          <option value="home">Home</option>
+          <option value="health">Health</option>
+        </select>
+        <label for="claim-description">Description</label>
+        <textarea id="claim-description" name="description"></textarea>
+        <button id="submit-claim" data-testid="submit-claim" class="btn btn-primary" type="submit">Submit claim</button>
+      </form>
+      <div id="claim-result" role="status" aria-label="Claim result"></div>
+    </section>
+
+    <section class="wide" aria-label="Claims">
+      <h2>Claims</h2>
+      <label for="status-filter">Filter by status</label>
+      <select id="status-filter">
+        <option value="">All</option>
+        <option value="submitted">Submitted</option>
+        <option value="under_review">Under review</option>
+        <option value="approved">Approved</option>
+        <option value="withdrawn">Withdrawn</option>
+      </select>
+      <p id="claims-count"></p>
+      <table id="claims-table" aria-label="Claims table">
+        <thead><tr><th>ID</th><th>Policy</th><th>Amount</th><th>Status</th><th>Payout</th><th></th></tr></thead>
+        <tbody></tbody>
+      </table>
+    </section>
+  </main>
+</body>
+</html>
