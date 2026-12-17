@@ -1,0 +1,67 @@
+groups:
+  - name: regenerix-availability
+    rules:
+      - alert: RegenerixDown
+        expr: up{job="regenerix"} == 0
+        for: 1m
+        labels: {severity: critical}
+        annotations:
+          summary: Regenerix dashboard is not answering /metrics
+          description: Prometheus could not scrape {{ $labels.instance }} for over a minute.
+
+      - alert: RegenerixHigh5xxRate
+        expr: |
+          sum(rate(regenerix_http_requests_total{status=~"5.."}[5m]))
+            / clamp_min(sum(rate(regenerix_http_requests_total[5m])), 1e-9) > 0.05
+        for: 5m
+        labels: {severity: warning}
+        annotations:
+          summary: More than 5% of dashboard requests fail with 5xx
+
+      - alert: RegenerixApiSlow
+        expr: |
+          histogram_quantile(0.95, sum by (le) (rate(regenerix_http_request_duration_seconds_bucket{route=~"/api/.*"}[5m]))) > 1
+        for: 10m
+        labels: {severity: warning}
+        annotations:
+          summary: p95 latency of the dashboard API is above 1 s
+
+  - name: regenerix-pipeline
+    rules:
+      - alert: RegenerixRunsFailing
+        expr: increase(regenerix_runs_finished_total{status="failed"}[1h]) >= 2
+        labels: {severity: warning}
+        annotations:
+          summary: "{{ $value | humanize }} pipeline runs failed in the last hour (provider {{ $labels.provider }})"
+
+      - alert: RegenerixRunStuck
+        expr: regenerix_runs_in_progress > 0 and changes(regenerix_runs_finished_total[45m]) == 0
+        for: 45m
+        labels: {severity: warning}
+        annotations:
+          summary: A pipeline run has been executing for more than 45 minutes
+
+  - name: regenerix-quality-gates
+    # The same gates CI enforces, evaluated continuously on the deployed instance.
+    rules:
+      - alert: GeneratedSuiteBelowHandwritten
+        expr: |
+          regenerix_last_mutation_score_percent{suite="generated"}
+            <= on() regenerix_last_mutation_score_percent{suite="handwritten"}
+        labels: {severity: warning}
+        annotations:
+          summary: The generated suite no longer out-scores the hand-written suite on mutation testing
+
+      - alert: SelfHealingRescuesNothing
+        expr: |
+          regenerix_last_heal_ui_tests_passed{mode="healing_on"}
+            <= on() regenerix_last_heal_ui_tests_passed{mode="healing_off"}
+        labels: {severity: warning}
+        annotations:
+          summary: The last self-healing run did not rescue any broken UI test
+
+      - alert: HighLlmTokenBurn
+        expr: sum(increase(regenerix_llm_tokens_total[1h])) > 2e6
+        labels: {severity: info}
+        annotations:
+          summary: "LLM runs used {{ $value | humanize }} tokens in the last hour"
