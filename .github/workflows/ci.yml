@@ -1,0 +1,147 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  tests:
+    name: Lint and tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: pip install -r requirements-dev.txt
+      - run: python -m playwright install --with-deps chromium
+      - run: ruff check regenerix tests sut
+      - run: ruff format --check regenerix tests sut
+      - run: pytest          # includes the slow mutation-hardening test
+
+  e2e:
+    name: Full run on ClaimDesk + self-healing on the redesigned UI
+    runs-on: ubuntu-latest
+    needs: tests
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: pip install -r requirements.txt
+      - run: python -m playwright install --with-deps chromium
+      - name: Generate, execute, compare, mutation-test (offline rules mode)
+        run: python -m regenerix run sut --provider rules --out runs/ci
+      - name: Self-heal against UI v2
+        run: python -m regenerix heal runs/ci --ui-version v2 --accept
+      - name: Quality gate
+        run: |
+          python - <<'EOF'
+          import json
+          r = json.load(open("runs/ci/report.json"))
+          g, h = r["suites"]["generated"], r["suites"]["handwritten"]
+          heal = r["heal_runs"][-1]
+          print(f"mutation {g['mutation_score']} vs {h['mutation_score']}; heal on {heal['healing_on']['passed']} off {heal['healing_off']['passed']}")
+          assert g["mutation_score"] > h["mutation_score"], "generated suite must out-score the hand-written one"
+          assert any(d["ref"] == "createClaim" for d in r["defects"]), "the planted spec violation must be found"
+          assert heal["healing_on"]["passed"] > heal["healing_off"]["passed"], "healing must rescue broken UI tests"
+          assert not any(k["key"] == "filter_by_status_select" and k["new_selector"] for k in heal["heals"]), "removed element must not be healed"
+          EOF
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: regenerix-report-e2e
+          path: |
+            runs/ci/report.md
+            runs/ci/report.json
+            runs/ci/suite
+
+  monitoring:
+    name: Compose, Prometheus rules and Grafana dashboard are valid
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker compose config -q
+      - name: promtool check config (also checks alerts.yml)
+        run: docker run --rm -v "$PWD/monitoring/prometheus:/etc/prometheus:ro" --entrypoint promtool prom/prometheus:v3.1.0 check config /etc/prometheus/prometheus.yml
+      - run: python3 -c "import json; json.load(open('monitoring/grafana/dashboards/regenerix.json'))"
+
+  docker:
+    name: Docker image builds, starts and runs the demo
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build the image
+        run: docker build -t regenerix:ci .
+      - name: Start the container (same settings as docker-compose.yml)
+        run: docker run -d --name regenerix --shm-size=1g -p 8000:8000 regenerix:ci
+      - name: Wait until the container reports healthy
+        run: |
+          for i in $(seq 1 60); do
+            status=$(docker inspect -f '{{.State.Health.Status}}' regenerix)
+            echo "health: $status"
+            [ "$status" = "healthy" ] && exit 0
+            [ "$(docker inspect -f '{{.State.Running}}' regenerix)" = "true" ] || { echo "container exited"; exit 1; }
+            sleep 5
+          done
+          echo "container never became healthy"; exit 1
+      - name: Smoke test through the dashboard API (rules run with UI tests, then self-healing on UI v2)
+        run: |
+          python3 - <<'PY'
+          import json, time, urllib.request
+
+          BASE = "http://127.0.0.1:8000"
+
+          def call(path, body=None):
+              req = urllib.request.Request(BASE + path, method="POST" if body is not None else "GET",
+                                           data=json.dumps(body).encode() if body is not None else None,
+                                           headers={"Content-Type": "application/json"})
+              with urllib.request.urlopen(req, timeout=30) as r:
+                  return json.loads(r.read() or b"null")
+
+          def wait(run_id, field, limit_s=900):
+              deadline = time.time() + limit_s
+              while time.time() < deadline:
+                  run = call(f"/api/runs/{run_id}")
+                  print(f"{field}: {run.get(field)}", flush=True)
+                  if run.get(field) in ("completed", "failed"):
+                      return run
+                  time.sleep(10)
+              raise SystemExit(f"{field} did not finish within {limit_s}s")
+
+          html = urllib.request.urlopen(BASE + "/", timeout=30).read().decode()
+          assert "<html" in html.lower(), "dashboard page did not load"
+          assert any(p["id"] == "rules" and p["available"] for p in call("/api/providers"))
+
+          run_id = call("/api/runs", {"project": "claimdesk", "provider": "rules", "include_ui": True,
+                                      "mutation": False, "strengthen": False, "compare_handwritten": True})["id"]
+          run = wait(run_id, "status")
+          for e in call(f"/api/runs/{run_id}/events"):
+              print(f"  [{e['level']}] {e['stage']}: {e['message']}")
+          assert run["status"] == "completed", f"run failed: {run.get('error')}"
+          g = run["report"]["suites"]["generated"]
+          print("generated suite:", {k: g[k] for k in ("tests", "api_tests", "ui_tests", "passed", "failed", "line_coverage")})
+          assert g["api_tests"] > 0 and g["ui_tests"] > 0, "expected both API and browser tests"
+          assert g["passed"] > 0, "no generated test passed"
+          assert any(d["ref"] == "createClaim" for d in run["report"]["defects"]), "planted defect not found"
+
+          call(f"/api/runs/{run_id}/heal", {"ui_version": "v2", "accept": True, "use_llm": False})
+          run = wait(run_id, "heal_status")
+          assert run["heal_status"] == "completed", "heal failed"
+          heal = run["report"]["heal_runs"][-1]
+          print("heal:", {k: heal[k]["passed"] for k in ("healing_off", "healing_on")})
+          assert heal["healing_on"]["passed"] > heal["healing_off"]["passed"], "healing did not rescue any UI test"
+          print("Docker smoke test passed")
+          PY
+      - name: Prometheus metrics reflect the run
+        run: |
+          curl -fsS http://127.0.0.1:8000/metrics | tee metrics.txt | grep -E '^regenerix_(runs_finished|last_mutation|heal_runs|locators)'
+          grep -q 'regenerix_runs_finished_total{provider="rules",status="completed"} 1.0' metrics.txt
+          grep -q 'regenerix_heal_runs_total{status="completed",ui_version="v2"} 1.0' metrics.txt
+      - name: Container logs
+        if: always()
+        run: docker logs regenerix 2>&1 | tail -200

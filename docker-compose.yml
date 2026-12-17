@@ -1,0 +1,97 @@
+# One command, whole stack:   docker compose up --build
+#   Regenerix dashboard  http://localhost:8000   (metrics at /metrics)
+#   Prometheus           http://localhost:9090   (targets, alert rules)
+#   Grafana              http://localhost:3000   (dashboard "Regenerix · Overview"; anonymous view, admin/admin to edit)
+# Optional: ClaimDesk (the bundled app under test) on its own:  docker compose --profile sut up claimdesk
+
+services:
+  regenerix:
+    build: .
+    image: regenerix:local
+    ports:
+      - "8000:8000"
+    # Values come from .env if present (compose reads it automatically); a missing .env is fine.
+    environment:
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      ANTHROPIC_MODEL: ${ANTHROPIC_MODEL:-claude-sonnet-5-5}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      OPENAI_MODEL: ${OPENAI_MODEL:-gpt-4o}
+      OPENAI_BASE_URL: ${OPENAI_BASE_URL:-}
+      APP_API_KEY: ${APP_API_KEY:-}
+      METRICS_TOKEN: ${METRICS_TOKEN:-}
+      REGENERIX_TEST_TIMEOUT_S: ${REGENERIX_TEST_TIMEOUT_S:-600}
+      REGENERIX_MUTANT_TIMEOUT_S: ${REGENERIX_MUTANT_TIMEOUT_S:-60}
+      REGENERIX_MUTATION_WORKERS: ${REGENERIX_MUTATION_WORKERS:-2}
+      REGENERIX_MAX_REPAIRS: ${REGENERIX_MAX_REPAIRS:-2}
+      REGENERIX_HEAL_THRESHOLD: ${REGENERIX_HEAL_THRESHOLD:-0.62}
+      REGENERIX_HEAL_MARGIN: ${REGENERIX_HEAL_MARGIN:-0.08}
+    volumes:
+      - regenerix-runs:/data/runs
+    shm_size: 1gb   # Chromium needs more than Docker's default 64 MB of shared memory
+    restart: unless-stopped
+
+  claimdesk:
+    image: regenerix:local
+    profiles: ["sut"]
+    working_dir: /app/sut
+    environment:
+      CLAIMDESK_TEST_MODE: "1"
+      CLAIMDESK_TODAY: "2026-06-30"
+      CLAIMDESK_UI_VERSION: ${UI_VERSION:-v1}
+    command: ["uvicorn", "claimdesk.app:app", "--host", "0.0.0.0", "--port", "8001"]
+    ports:
+      - "8001:8001"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8001/')"]
+      interval: 30s
+      timeout: 5s
+    depends_on:
+      regenerix:
+        condition: service_started   # shares the image built by the regenerix service
+
+  prometheus:
+    image: prom/prometheus:v3.1.0
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+      - --storage.tsdb.retention.time=30d
+      - --web.enable-lifecycle
+    volumes:
+      - ./monitoring/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./monitoring/prometheus/alerts.yml:/etc/prometheus/alerts.yml:ro
+      - prometheus-data:/prometheus
+    ports:
+      - "9090:9090"
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:9090/-/ready"]
+      interval: 15s
+      timeout: 5s
+    depends_on:
+      - regenerix
+    restart: unless-stopped
+
+  grafana:
+    image: grafana/grafana:11.4.0
+    environment:
+      GF_SECURITY_ADMIN_USER: ${GRAFANA_ADMIN_USER:-admin}
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:-admin}
+      GF_AUTH_ANONYMOUS_ENABLED: ${GRAFANA_ANONYMOUS:-true}   # read-only viewing without a login (local use)
+      GF_AUTH_ANONYMOUS_ORG_ROLE: Viewer
+      GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /var/lib/grafana/dashboards/regenerix.json
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+    volumes:
+      - ./monitoring/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./monitoring/grafana/dashboards:/var/lib/grafana/dashboards:ro
+      - grafana-data:/var/lib/grafana
+    ports:
+      - "3000:3000"
+    depends_on:
+      prometheus:
+        condition: service_healthy
+    restart: unless-stopped
+
+volumes:
+  regenerix-runs:
+  prometheus-data:
+  grafana-data:

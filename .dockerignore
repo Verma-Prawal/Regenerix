@@ -1,0 +1,14 @@
+.git
+.github
+.env
+.venv*
+venv
+runs
+tests
+docs
+monitoring
+**/__pycache__
+.pytest_cache
+.ruff_cache
+**/.regenerix
+**/.coverage*
