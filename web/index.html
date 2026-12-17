@@ -1,0 +1,143 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Regenerix: self-healing test generation</title>
+  <link rel="stylesheet" href="styles.css">
+  <script src="app.js" defer></script>
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <span class="logo" aria-hidden="true">RX</span>
+      <div>
+        <h1>Regenerix</h1>
+        <p class="tagline">Generates API and Playwright tests from an OpenAPI spec and user stories, heals broken locators, and proves the suite with mutation testing</p>
+      </div>
+    </div>
+    <span id="health" class="pill">checking...</span>
+  </header>
+
+  <main class="layout">
+    <aside class="sidebar">
+      <section class="card">
+        <h2>New run</h2>
+        <form id="run-form" novalidate>
+          <label for="project">System under test</label>
+          <select id="project"></select>
+          <label for="provider">Generator</label>
+          <select id="provider"></select>
+          <fieldset class="checks">
+            <legend class="sr-only">Options</legend>
+            <label class="check"><input type="checkbox" id="include_ui" checked> UI tests (Playwright)</label>
+            <label class="check"><input type="checkbox" id="mutation" checked> Mutation testing</label>
+            <label class="check"><input type="checkbox" id="strengthen" checked> LLM hardening of surviving mutants</label>
+            <label class="check"><input type="checkbox" id="compare_hw" checked> Compare with hand-written suite</label>
+          </fieldset>
+          <div id="api-key-wrap" class="hidden">
+            <label for="api_key">API key (required for LLM runs on this server)</label>
+            <input id="api_key" type="password" autocomplete="off">
+          </div>
+          <p id="form-error" class="error" role="alert"></p>
+          <button id="submit" type="submit" class="primary">Generate and measure</button>
+          <p class="hint">A full run takes about 2–4 minutes: browser tests plus two mutation-testing passes.</p>
+        </form>
+      </section>
+      <section class="card">
+        <div class="card-head"><h2>Runs</h2><button id="refresh" type="button" class="link">Refresh</button></div>
+        <ul id="runs" class="run-list" aria-live="polite"></ul>
+      </section>
+    </aside>
+
+    <section class="detail">
+      <div id="empty" class="card">
+        <h2>What a run does</h2>
+        <ol class="steps">
+          <li><b>Explore</b> the live UI and catalogue every element a test could target, with a fingerprint for healing.</li>
+          <li><b>Generate</b> API tests from spec examples, constraints, security and links, and UI tests from Gherkin stories. The LLM handles free-form scenarios and business rules.</li>
+          <li><b>Execute</b> on the unchanged app with coverage. <b>Triage</b> failures as an app defect or a test error.</li>
+          <li><b>Evaluate</b>: coverage and mutation score against the hand-written suite. The LLM writes tests that kill surviving mutants.</li>
+          <li><b>Heal</b>: re-run the UI tests on a redesigned UI and write proven heals back into the locators.</li>
+        </ol>
+      </div>
+
+      <div id="run" class="hidden">
+        <div class="card">
+          <div class="card-head">
+            <div><h2 id="run-title"></h2><p id="run-meta" class="hint"></p></div>
+            <div class="actions">
+              <span id="run-status" class="pill"></span>
+              <a id="download" class="button hidden" href="#">Download suite</a>
+            </div>
+          </div>
+          <ol id="stages" class="stages" aria-label="Pipeline progress"></ol>
+          <p id="run-error" class="error"></p>
+        </div>
+
+        <div id="compare" class="card hidden">
+          <h3>Generated vs hand-written</h3>
+          <div id="compare-grid" class="compare"></div>
+          <p id="compare-note" class="hint"></p>
+        </div>
+
+        <div id="defects" class="card hidden">
+          <h3>Suspected defects found</h3>
+          <ul id="defect-list" class="defects"></ul>
+        </div>
+
+        <div id="heal" class="card hidden">
+          <div class="card-head">
+            <div>
+              <h3>Self-healing</h3>
+              <p class="hint">Re-run the generated UI tests on the redesigned UI (v2: new ids, renamed test ids, changed labels, a removed filter).</p>
+            </div>
+            <div class="actions">
+              <label class="check small"><input type="checkbox" id="heal-accept" checked> write proven heals to locators.json</label>
+              <label class="check small"><input type="checkbox" id="heal-llm"> LLM tie-breaker</label>
+              <button id="heal-run" type="button" class="primary inline">Run on UI v2</button>
+            </div>
+          </div>
+          <div id="heal-summary" class="heal-summary"></div>
+          <table id="heal-table" class="table hidden">
+            <thead><tr><th>Locator</th><th>Old selector</th><th>New selector</th><th>Score</th><th>Result</th></tr></thead>
+            <tbody></tbody>
+          </table>
+        </div>
+
+        <div class="grid2">
+          <div class="card">
+            <h3>Agent log</h3>
+            <ol id="events" class="events"></ol>
+          </div>
+          <div class="card">
+            <div class="card-head">
+              <h3>Generated suite</h3>
+              <select id="file-select" aria-label="Suite file"></select>
+            </div>
+            <pre id="file-view" class="code"></pre>
+          </div>
+        </div>
+
+        <div id="mutants" class="card hidden">
+          <div class="card-head">
+            <h3>Mutants</h3>
+            <select id="mutant-filter" aria-label="Filter mutants">
+              <option value="survived">Survived the generated suite</option>
+              <option value="gen-only">Killed only by generated</option>
+              <option value="all">All</option>
+            </select>
+          </div>
+          <table class="table"><thead><tr><th>Mutant</th><th>Change</th><th>Code</th><th>Generated</th><th>Hand-written</th></tr></thead><tbody id="mutant-rows"></tbody></table>
+        </div>
+
+        <div id="tests" class="card hidden">
+          <h3>Tests by origin</h3>
+          <div id="origin-bars" class="bars"></div>
+          <p id="unresolved" class="hint"></p>
+        </div>
+      </div>
+    </section>
+  </main>
+</body>
+</html>
