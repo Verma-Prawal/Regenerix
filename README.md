@@ -4,9 +4,6 @@
 
 | | |
 |---|---|
-| Live demo | `<add your deployed URL>` |
-| Demo video (requirements walkthrough) | `<add link>` |
-| Architecture walkthrough video | `<add link>` |
 | Docs | [Architecture](docs/ARCHITECTURE.md) · [Model approach and evaluation](docs/MODEL_AND_EVALUATION.md) · [Requirements and how each is checked](docs/REQUIREMENTS.md) · [API](docs/API.md) · [Deploy](docs/DEPLOY.md) · [Monitoring](docs/MONITORING.md) · [Demo script](docs/DEMO_SCRIPT.md) |
 
 ---
@@ -36,8 +33,6 @@ The 3 tests that still fail are failing for the right reasons. The status filter
 
 With an LLM configured, the pipeline also automates the free-form scenario and writes business-rule tests. It then sends the surviving mutants (for example `amount > REVIEW_THRESHOLD` → `>=`) back to the LLM as targets. New tests are kept only if they pass on the real code.
 
-> Fill in your LLM-mode numbers here after running `python -m regenerix run sut --provider anthropic`.
-
 ## How it works
 
 ```mermaid
@@ -64,7 +59,7 @@ flowchart LR
 | Mutation | AST mutants, both suites | tests targeted at surviving mutants, kept only if green on the real code |
 | Healing | fingerprint scoring with threshold + margin | tie-breaker below threshold, choosing only among the top 5 candidates |
 
-## System architecture: today and planned
+## System architecture:
 
 Solid boxes run today (`docker compose up`). Dashed orange boxes are [future scope](#future-scope); the numbers match that section.
 
@@ -345,21 +340,3 @@ tests/                       68 tests
 - The dashboard only runs projects from a server-side allowlist (never a user-supplied path). Run ids are validated, and suite files are served only if they appear in the listing.
 - API keys are read from the environment only. `APP_API_KEY` protects LLM runs on a public deployment (compared in constant time), while rules mode stays open.
 - Strict Content-Security-Policy (no inline scripts or styles), `X-Frame-Options: DENY`, `nosniff`. All UI content is inserted with `textContent`.
-
-## Limitations and roadmap
-
-Scaling past one node (Redis queue, distributed mutation testing, Postgres and object storage, load balancing, Locust load tests) is planned in [Future scope](#future-scope).
-
-- UI tests are not mutation-tested; a frontend mutation pass is next.
-- The explorer scans one page (after seeding). Multi-page apps need a crawl step.
-- Healing considers the current page only; it does not follow moved elements across pages.
-- OpenAPI 3.0 with local `$ref`s; remote refs, GraphQL and gRPC are not supported.
-- Equivalent mutants (for example `round(x, 2)` → `round(x, 3)` on whole-rupee values) are counted as survivors; they are listed in the report for review.
-
-## AI usage
-
-> **Edit this so it is accurate for your own build.**
-
-- **Claude (Anthropic)** was used as a pair programmer to scaffold the codebase (generators, healing runtime, mutation engine, pipeline, dashboard, the ClaimDesk sample app and the test suite) and to draft the documentation.
-- I reviewed every module, ran the pipeline, the heal and the test suite locally, and changed: `<list what you changed: e.g. healing weights, the acceptance rule, prompts>`.
-- At runtime the product uses an LLM (Claude, OpenAI or a local model) for free-form story tests, business-rule tests, mutant-killing tests, failure triage and the heal tie-breaker. Every output passes the validator, and tests must pass on the real app before they are kept.
