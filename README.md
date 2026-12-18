@@ -4,7 +4,7 @@
 
 | | |
 |---|---|
-| Docs | [Architecture](docs/ARCHITECTURE.md) · [Model approach and evaluation](docs/MODEL_AND_EVALUATION.md) · [Requirements and how each is checked](docs/REQUIREMENTS.md) · [API](docs/API.md) · [Deploy](docs/DEPLOY.md) · [Monitoring](docs/MONITORING.md) · [Demo script](docs/DEMO_SCRIPT.md) |
+| Docs | [Architecture](docs/ARCHITECTURE.md) · [Model approach and evaluation](docs/MODEL_AND_EVALUATION.md) · [Requirements and how each is checked](docs/REQUIREMENTS.md) · [API](docs/API.md) · [Deploy](docs/DEPLOY.md) · [Monitoring](docs/MONITORING.md)|
 
 ---
 
@@ -93,28 +93,6 @@ flowchart LR
 
     classDef planned stroke-dasharray: 5 5,stroke:#d48806,fill:#fff7e6,color:#000
 ```
-
-## Future scope
-
-Today Regenerix runs on one node: the dashboard runs heavy jobs in a thread pool, one at a time (a second request gets
-409), and state lives in a shared `runs/` folder. These five steps take it past one node, in this order:
-
-1. **Redis job queue and horizontal workers.** Move runs to a Redis-backed queue (Celery, RQ or arq) and run separate
-   worker containers, scaled with `docker compose up --scale worker=4`. The dashboard then only serves the API, and
-   new runs queue instead of being refused. Redis pub/sub streams run events to the browser over SSE instead of the
-   browser polling `events.jsonl`.
-2. **Distributed mutation testing.** Mutation testing takes most of a run's time: about 1 s per mutant, two suites,
-   46 mutants. Send each mutant to the queue as its own task so all workers share the work, and plot run time against
-   worker count in Grafana ("run time dropped from X to Y with 4 workers").
-3. **Postgres and S3 / MinIO instead of the file-based store.** Run metadata goes to Postgres; suites, screenshots and
-   reports go to object storage. Workers no longer need a shared disk, and history queries become possible, such as
-   mutation score over the last 50 runs.
-4. **Load balancer and stateless API.** Put Nginx or Traefik in front of two or more dashboard replicas, with rate
-   limiting on `POST /api/runs`. This only becomes possible after steps 1 and 3 remove the in-process thread pool and
-   the shared folder.
-5. **Locust load tests.** Add `loadtest/locustfile.py` with two profiles: dashboard read traffic (listing runs,
-   polling events) and many run submissions queued at once. Watch the Grafana p95 latency and queue depth panels
-   during the test, and record the result here as "N users at p95 under X ms".
 
 ## Key decisions and trade-offs
 
@@ -340,3 +318,25 @@ tests/                       68 tests
 - The dashboard only runs projects from a server-side allowlist (never a user-supplied path). Run ids are validated, and suite files are served only if they appear in the listing.
 - API keys are read from the environment only. `APP_API_KEY` protects LLM runs on a public deployment (compared in constant time), while rules mode stays open.
 - Strict Content-Security-Policy (no inline scripts or styles), `X-Frame-Options: DENY`, `nosniff`. All UI content is inserted with `textContent`.
+
+## Future scope
+
+Today Regenerix runs on one node: the dashboard runs heavy jobs in a thread pool, one at a time (a second request gets
+409), and state lives in a shared `runs/` folder. These five steps take it past one node, in this order:
+
+1. **Redis job queue and horizontal workers.** Move runs to a Redis-backed queue (Celery, RQ or arq) and run separate
+   worker containers, scaled with `docker compose up --scale worker=4`. The dashboard then only serves the API, and
+   new runs queue instead of being refused. Redis pub/sub streams run events to the browser over SSE instead of the
+   browser polling `events.jsonl`.
+2. **Distributed mutation testing.** Mutation testing takes most of a run's time: about 1 s per mutant, two suites,
+   46 mutants. Send each mutant to the queue as its own task so all workers share the work, and plot run time against
+   worker count in Grafana ("run time dropped from X to Y with 4 workers").
+3. **Postgres and S3 / MinIO instead of the file-based store.** Run metadata goes to Postgres; suites, screenshots and
+   reports go to object storage. Workers no longer need a shared disk, and history queries become possible, such as
+   mutation score over the last 50 runs.
+4. **Load balancer and stateless API.** Put Nginx or Traefik in front of two or more dashboard replicas, with rate
+   limiting on `POST /api/runs`. This only becomes possible after steps 1 and 3 remove the in-process thread pool and
+   the shared folder.
+5. **Locust load tests.** Add `loadtest/locustfile.py` with two profiles: dashboard read traffic (listing runs,
+   polling events) and many run submissions queued at once. Watch the Grafana p95 latency and queue depth panels
+   during the test, and record the result here as "N users at p95 under X ms".
