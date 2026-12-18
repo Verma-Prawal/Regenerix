@@ -2,11 +2,6 @@
 
 **A self-healing test generation agent.** It reads an OpenAPI spec and user stories, then writes REST API tests and Playwright UI tests. When a UI redesign breaks a locator, the test repairs itself. Mutation testing and coverage measure the generated suite against a hand-written one.
 
-| | |
-|---|---|
-| Docs | [Architecture](docs/ARCHITECTURE.md) · [Model approach and evaluation](docs/MODEL_AND_EVALUATION.md) · [Requirements and how each is checked](docs/REQUIREMENTS.md) · [API](docs/API.md) · [Deploy](docs/DEPLOY.md) · [Monitoring](docs/MONITORING.md)|
-
----
 
 ## Results on the bundled app (ClaimDesk, offline rules mode)
 
@@ -107,6 +102,12 @@ flowchart LR
 | **Mutation testing on API tests only** | In-process runs take ~1 s per mutant; UI tests would need a server restart per mutant | UI tests count toward coverage only |
 | **LLM code is untrusted** | AST allowlist (imports, builtins, fixtures, relative URLs, known locator keys), collection check, must pass on real code | Some valid-but-unusual tests get rejected |
 | **Subprocess pytest runs, file-based run store** | Real isolation per run; generated suites are ordinary pytest projects you can commit | Single node; heavy runs execute one at a time (see [Future scope](#future-scope)) |
+
+## Documentation Links
+
+- 📄 **Frontend:** [Frontend Documentation](https://docs.google.com/document/d/1eFbt4SFLVIzrCv_UzGV5SkE3687s9sEyXGNsrsjwQzU/edit?usp=sharing)
+- ⚙️ **Backend:** [Backend API Documentation](https://docs.google.com/document/d/1xDepFZ_Vbbbzffkvn4mf24I9vpVfV34sXoVIwwQZ4HA/edit?usp=sharing)
+- 🗺️ **System Diagrams:** [Architecture & Flow Diagrams](https://docs.google.com/document/d/1bwSuMzb9FFDZlWB3Y2TF0dtpQz8LOFSJ40AGBJXR2-g/edit?usp=sharing)
 
 ## Running Regenerix
 
